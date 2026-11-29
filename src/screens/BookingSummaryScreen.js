@@ -7,13 +7,18 @@ import {
   ScrollView,
   SafeAreaView,
   StatusBar,
+  Alert,
+  ActivityIndicator,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Header from "../components/Header";
 import { colors, fonts } from "../theme";
+import { createBooking } from "../services/api";
 
 const BOOKING_FEE = 0;
+const GUARANTEE_RATE = 0.08;
+const FAST_REFUND_RATE = 0.05;
 
 // 2026-10-16 -> 16.10.2026
 const formatDate = (iso) => {
@@ -30,11 +35,14 @@ export default function BookingSummaryScreen({ route, navigation }) {
     price = 0,
     seats = [],
     carriage,
-    passenger = {},
+    passengers = [],
   } = route.params || {};
 
   const insets = useSafeAreaInsets();
-  const [selectedPayment, setSelectedPayment] = useState("card"); // 'apple' или 'card'
+  const [selectedPayment, setSelectedPayment] = useState("card");
+  const [refundGuarantee, setRefundGuarantee] = useState(false);
+  const [fastRefund, setFastRefund] = useState(false);
+  const [loading, setLoading] = useState(false);
 
   const classLabel = selectedClass === "first" ? "1-ші класс" : "Стандарт";
   const arrivesNextDay = train.arrival_time < train.departure_time;
@@ -44,8 +52,56 @@ export default function BookingSummaryScreen({ route, navigation }) {
     : `${formatDate(date)} • ${train.arrival_time}`;
 
   const ticketCount = Math.max(seats.length, 1);
-  const total = price * ticketCount;
-  const fare = Math.max(total - BOOKING_FEE, 0);
+  const ticketsPrice = price * ticketCount;
+  const extras =
+    (refundGuarantee ? ticketsPrice * GUARANTEE_RATE : 0) +
+    (fastRefund ? ticketsPrice * FAST_REFUND_RATE : 0);
+  const total = Math.round(ticketsPrice + extras);
+
+  const handlePay = async () => {
+    if (!passengers.length) {
+      Alert.alert("Қате", "Жолаушылар деректері жоқ");
+      return;
+    }
+
+    // Контакт берём у первого пассажира (основного)
+    const main = passengers[0];
+    const contactEmail = main.email || "user@example.kz"; // можно позже добавить поле email
+    const contactPhone = main.phone || "+77001234567";
+
+    const bookingData = {
+      train_id: train.id,
+      travel_date: date,
+      carriage_number: Number(carriage),
+      contact_email: contactEmail,
+      contact_phone: contactPhone,
+      refund_guarantee: refundGuarantee,
+      fast_refund: fastRefund,
+      passengers: passengers.map((p) => ({
+        seat_number: p.seat_number,
+        first_name: p.first_name,
+        last_name: p.last_name,
+        document_type: "Удостоверение личности",
+        document_number: p.document_number,
+        citizenship: "Казахстан",
+        iin: p.iin,
+      })),
+    };
+
+    setLoading(true);
+    try {
+      const result = await createBooking(bookingData);
+      navigation.navigate("TicketConfirmation", {
+        ...route.params,
+        total,
+        booking: result,
+      });
+    } catch (e) {
+      Alert.alert("Қате", e.message || "Брондау мүмкін болмады");
+    } finally {
+      setLoading(false);
+    }
+  };
 
   return (
     <SafeAreaView style={styles.container}>
@@ -118,28 +174,49 @@ export default function BookingSummaryScreen({ route, navigation }) {
             </Text>
           </View>
 
-          <View style={styles.passengerBox}>
-            <View>
-              <Text style={styles.passengerName}>
-                {passenger.fullName || "Аты көрсетілмеген"}
-              </Text>
-              <Text style={styles.passengerSub}>Ересек • {classLabel}</Text>
+          {passengers.map((p) => (
+            <View key={p.seat_number} style={styles.passengerBox}>
+              <View>
+                <Text style={styles.passengerName}>
+                  {p.last_name} {p.first_name}
+                </Text>
+                <Text style={styles.passengerSub}>
+                  Орын {p.seat_number} • {classLabel}
+                </Text>
+              </View>
+              <Ionicons name="checkmark-circle-outline" size={22} color="#00714D" />
             </View>
-            <Ionicons
-              name="checkmark-circle-outline"
-              size={22}
-              color="#00714D"
-            />
-          </View>
+          ))}
+        </View>
+
+        {/* Опции возврата */}
+        <View style={styles.card}>
+          <Text style={styles.cardSectionTitle}>Қайтару опциялары</Text>
 
           <TouchableOpacity
-            style={styles.addTravelerBtn}
-            onPress={() => navigation.goBack()}
+            style={styles.optionRow}
+            onPress={() => setRefundGuarantee((v) => !v)}
           >
-            <View style={styles.addTravelerIcon}>
-              <Ionicons name="add" size={20} color={colors.primary} />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.optionTitle}>Ақшаны қайтару кепілдігі</Text>
+              <Text style={styles.optionSub}>+8% билет құнынан</Text>
             </View>
-            <Text style={styles.addTravelerText}>Басқа жолаушы қосу</Text>
+            <View style={[styles.check, refundGuarantee && styles.checkActive]}>
+              {refundGuarantee && <Ionicons name="checkmark" size={16} color="#fff" />}
+            </View>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.optionRow}
+            onPress={() => setFastRefund((v) => !v)}
+          >
+            <View style={{ flex: 1 }}>
+              <Text style={styles.optionTitle}>Жылдам қайтару</Text>
+              <Text style={styles.optionSub}>+5% билет құнынан</Text>
+            </View>
+            <View style={[styles.check, fastRefund && styles.checkActive]}>
+              {fastRefund && <Ionicons name="checkmark" size={16} color="#fff" />}
+            </View>
           </TouchableOpacity>
         </View>
 
@@ -148,7 +225,6 @@ export default function BookingSummaryScreen({ route, navigation }) {
           Төлем әдісі
         </Text>
 
-        {/* Apple Pay */}
         <TouchableOpacity
           style={styles.applePay}
           onPress={() => setSelectedPayment("apple")}
@@ -164,7 +240,6 @@ export default function BookingSummaryScreen({ route, navigation }) {
           </View>
         </TouchableOpacity>
 
-        {/* Банк картасы */}
         <TouchableOpacity
           activeOpacity={0.9}
           style={[
@@ -204,12 +279,24 @@ export default function BookingSummaryScreen({ route, navigation }) {
             <Text style={styles.priceLabel}>
               {classLabel} x{ticketCount}
             </Text>
-            <Text style={styles.priceValue}>{fare} ₸</Text>
+            <Text style={styles.priceValue}>{ticketsPrice} ₸</Text>
           </View>
-          <View style={styles.priceRow}>
-            <Text style={styles.priceLabel}>Орын брондау</Text>
-            <Text style={styles.priceValue}>Қосылған</Text>
-          </View>
+          {refundGuarantee && (
+            <View style={styles.priceRow}>
+              <Text style={styles.priceLabel}>Қайтару кепілдігі</Text>
+              <Text style={styles.priceValue}>
+                {Math.round(ticketsPrice * GUARANTEE_RATE)} ₸
+              </Text>
+            </View>
+          )}
+          {fastRefund && (
+            <View style={styles.priceRow}>
+              <Text style={styles.priceLabel}>Жылдам қайтару</Text>
+              <Text style={styles.priceValue}>
+                {Math.round(ticketsPrice * FAST_REFUND_RATE)} ₸
+              </Text>
+            </View>
+          )}
           <View style={styles.priceRow}>
             <Text style={styles.priceLabel}>Брондау ақысы</Text>
             <Text style={styles.priceValue}>{BOOKING_FEE} ₸</Text>
@@ -233,16 +320,18 @@ export default function BookingSummaryScreen({ route, navigation }) {
       {/* Нижняя кнопка оплаты */}
       <View style={[styles.bottomBar, { paddingBottom: 16 + insets.bottom }]}>
         <TouchableOpacity
-          style={styles.payButton}
-          onPress={() =>
-            navigation.navigate("TicketConfirmation", {
-              ...route.params,
-              total,
-            })
-          }
+          style={[styles.payButton, loading && { opacity: 0.7 }]}
+          disabled={loading}
+          onPress={handlePay}
         >
-          <Ionicons name="lock-closed" size={20} color="#FFFFFF" />
-          <Text style={styles.payButtonText}>Қазір төлеу • {total} ₸</Text>
+          {loading ? (
+            <ActivityIndicator color="#FFFFFF" />
+          ) : (
+            <>
+              <Ionicons name="lock-closed" size={20} color="#FFFFFF" />
+              <Text style={styles.payButtonText}>Қазір төлеу • {total} ₸</Text>
+            </>
+          )}
         </TouchableOpacity>
       </View>
     </SafeAreaView>
@@ -285,92 +374,81 @@ const styles = StyleSheet.create({
   },
   dashedDivider: {
     height: 1,
-    borderWidth: 1,
-    borderColor: "#D5DCF0",
-    borderStyle: "dashed",
-    borderRadius: 1,
-    marginVertical: 14,
+    backgroundColor: "#E2E8F0",
+    marginVertical: 12,
   },
-
-  // Сапар мәліметтері
   journeyRow: {
     flexDirection: "row",
-    alignItems: "flex-start",
-    marginBottom: 16,
+    marginBottom: 8,
   },
   dotColumn: {
     width: 24,
     alignItems: "center",
-    marginTop: 6,
+    marginRight: 8,
   },
   dotHalo: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    backgroundColor: "#DCE5FA",
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+    backgroundColor: "#DBEAFE",
     justifyContent: "center",
     alignItems: "center",
   },
   dotFilled: {
-    width: 12,
-    height: 12,
-    borderRadius: 6,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
     backgroundColor: colors.primary,
   },
   dotRing: {
-    width: 14,
-    height: 14,
-    borderRadius: 7,
+    width: 12,
+    height: 12,
+    borderRadius: 6,
     borderWidth: 2,
     borderColor: colors.primary,
-    backgroundColor: colors.card,
   },
   journeyInfo: {
     flex: 1,
-    marginLeft: 12,
   },
   stationLabel: {
-    fontSize: 12,
-    fontWeight: "500",
-    color: colors.onSurfaceVariant,
-    letterSpacing: 0.5,
+    fontSize: 11,
+    color: "#64748B",
+    fontWeight: "600",
   },
   stationName: {
-    fontSize: 22,
+    fontSize: 16,
     fontWeight: "700",
     color: colors.onSurface,
   },
   timeLabel: {
-    fontSize: 15,
-    color: colors.onSurfaceVariant,
+    fontSize: 13,
+    color: "#64748B",
+    marginTop: 2,
   },
   trainInfoRow: {
     flexDirection: "row",
     justifyContent: "space-between",
-    gap: 12,
-  },
-  trainInfoItem: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
+    flexWrap: "wrap",
     gap: 8,
   },
-  trainInfoText: {
-    flex: 1,
-    fontSize: 14,
-    fontWeight: "600",
-    color: colors.onSurface,
+  trainInfoItem: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
   },
-
-  // Жолаушылар
+  trainInfoText: {
+    fontSize: 14,
+    color: colors.onSurface,
+    fontWeight: "600",
+  },
   passengerBox: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    backgroundColor: "#E6EEFF",
-    padding: 12,
+    backgroundColor: "#F8FAFC",
     borderRadius: 12,
-    marginBottom: 12,
+    padding: 12,
+    marginBottom: 8,
   },
   passengerName: {
     fontSize: 15,
@@ -379,72 +457,62 @@ const styles = StyleSheet.create({
   },
   passengerSub: {
     fontSize: 13,
-    color: colors.onSurfaceVariant,
+    color: "#64748B",
+    marginTop: 2,
   },
-  addTravelerBtn: {
+  optionRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 12,
-    borderWidth: 1,
-    borderColor: "#E2E8F0",
-    borderRadius: 12,
-    padding: 12,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: "#F1F5F9",
   },
-  addTravelerIcon: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: "#CFDCF7",
+  optionTitle: {
+    fontSize: 15,
+    fontWeight: "600",
+    color: colors.onSurface,
+  },
+  optionSub: {
+    fontSize: 13,
+    color: "#64748B",
+    marginTop: 2,
+  },
+  check: {
+    width: 24,
+    height: 24,
+    borderRadius: 6,
+    borderWidth: 1.5,
+    borderColor: "#CBD5E1",
     justifyContent: "center",
     alignItems: "center",
   },
-  addTravelerText: {
-    fontSize: 15,
-    fontWeight: "700",
-    color: colors.primary,
-  },
-
-  // Төлем әдісі
-  paymentTitleRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
+  checkActive: {
+    backgroundColor: colors.primary,
+    borderColor: colors.primary,
   },
   applePay: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    backgroundColor: colors.onSurface,
-    borderRadius: 16,
-    padding: 18,
-    marginBottom: 12,
-  },
-  applePayText: {
-    fontSize: 18,
-    fontWeight: "700",
-    color: "#FFFFFF",
-  },
-  cardOption: {
-    backgroundColor: colors.card,
+    backgroundColor: "#000",
     borderRadius: 16,
     padding: 16,
-    marginBottom: 16,
-    borderWidth: 1,
-    borderColor: colors.outline,
+    marginBottom: 12,
   },
-  cardOptionActive: {
-    borderWidth: 2,
-    borderColor: colors.primary,
+  paymentTitleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
   },
-  paymentTitle: {
-    fontSize: 18,
-    fontWeight: "700",
-    color: colors.onSurface,
+  applePayText: {
+    color: "#FFFFFF",
+    fontSize: 16,
+    fontWeight: "600",
   },
   radioOuter: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
     borderWidth: 2,
     borderColor: colors.primary,
     justifyContent: "center",
@@ -462,30 +530,47 @@ const styles = StyleSheet.create({
   radioInnerLight: {
     backgroundColor: "#FFFFFF",
   },
+  cardOption: {
+    backgroundColor: colors.card,
+    borderRadius: 16,
+    padding: 16,
+    marginBottom: 16,
+    borderWidth: 1.5,
+    borderColor: "#E2E8F0",
+  },
+  cardOptionActive: {
+    borderColor: colors.primary,
+  },
   cardTopRow: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    marginBottom: 14,
+    marginBottom: 12,
+  },
+  paymentTitle: {
+    fontSize: 16,
+    fontWeight: "600",
+    color: colors.onSurface,
   },
   cardNumberBox: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    backgroundColor: "#E6EEFF",
-    padding: 14,
+    backgroundColor: "#F8FAFC",
     borderRadius: 10,
+    padding: 12,
     marginBottom: 10,
   },
   cardNumberText: {
-    fontSize: 15,
-    fontFamily: fonts.mono,
+    fontSize: 16,
+    fontWeight: "600",
     color: colors.onSurface,
+    letterSpacing: 1,
   },
   visaText: {
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: "700",
-    color: colors.primary,
+    color: "#1A1F71",
   },
   cardDetailsRow: {
     flexDirection: "row",
@@ -493,68 +578,67 @@ const styles = StyleSheet.create({
   },
   cardSmallInput: {
     flex: 1,
-    backgroundColor: "#E6EEFF",
-    padding: 14,
+    backgroundColor: "#F8FAFC",
     borderRadius: 10,
+    padding: 12,
+    alignItems: "center",
   },
   smallInputText: {
     fontSize: 15,
-    fontFamily: fonts.mono,
+    fontWeight: "600",
     color: colors.onSurface,
   },
-
-  // Итоги стоимости
   priceCard: {
-    backgroundColor: "#E6EEFF",
-    borderRadius: 16,
+    backgroundColor: colors.card,
+    borderRadius: 20,
     padding: 16,
     marginBottom: 16,
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
   },
   priceRow: {
     flexDirection: "row",
     justifyContent: "space-between",
-    alignItems: "center",
     marginBottom: 8,
   },
   priceLabel: {
-    fontSize: 15,
-    color: colors.onSurfaceVariant,
+    fontSize: 14,
+    color: "#64748B",
   },
   priceValue: {
-    fontSize: 15,
-    fontFamily: fonts.mono,
+    fontSize: 14,
+    fontWeight: "600",
     color: colors.onSurface,
   },
   totalLabel: {
-    fontSize: 18,
+    fontSize: 16,
     fontWeight: "700",
     color: colors.onSurface,
   },
   totalValue: {
-    fontSize: 28,
+    fontSize: 16,
     fontWeight: "700",
     color: colors.primary,
   },
   termsText: {
-    textAlign: "center",
     fontSize: 12,
+    color: "#64748B",
+    textAlign: "center",
     lineHeight: 18,
-    color: colors.onSurfaceVariant,
-    paddingHorizontal: 10,
+    marginBottom: 8,
   },
   termsLink: {
-    textDecorationLine: "underline",
+    color: colors.primary,
+    fontWeight: "600",
   },
-
-  // Нижняя кнопка
   bottomBar: {
     position: "absolute",
-    bottom: 0,
     left: 0,
     right: 0,
+    bottom: 0,
     backgroundColor: colors.card,
-    paddingTop: 16,
     paddingHorizontal: 20,
+    paddingTop: 12,
     borderTopWidth: 1,
     borderTopColor: "#E2E8F0",
   },
@@ -564,12 +648,12 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 8,
     backgroundColor: colors.primary,
-    borderRadius: 14,
+    borderRadius: 16,
     paddingVertical: 16,
   },
   payButtonText: {
     color: "#FFFFFF",
-    fontSize: 17,
+    fontSize: 16,
     fontWeight: "700",
   },
 });
