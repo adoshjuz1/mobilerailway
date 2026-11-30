@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from "react";
 import {
   StyleSheet,
   Text,
@@ -7,63 +7,130 @@ import {
   ScrollView,
   SafeAreaView,
   StatusBar,
-} from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Header from '../components/Header';
-import { colors } from '../theme';
-import { UPCOMING_TRIPS, PAST_TRIPS } from '../services/mockTrips';
+  ActivityIndicator,
+  RefreshControl,
+} from "react-native";
+import { Ionicons } from "@expo/vector-icons";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import Header from "../components/Header";
+import { colors } from "../theme";
+import { getBookings } from "../services/api";
+import { getUser } from "../services/auth";
 
-const MONTHS = ['Қаң', 'Ақп', 'Нау', 'Сәу', 'Мам', 'Мау', 'Шіл', 'Там', 'Қыр', 'Қаз', 'Қар', 'Жел'];
-
-const TABS = [
-  { id: 'upcoming', label: 'Алдағы' },
-  { id: 'past', label: 'Өткен' },
+const MONTHS = [
+  "Қаң",
+  "Ақп",
+  "Нау",
+  "Сәу",
+  "Мам",
+  "Мау",
+  "Шіл",
+  "Там",
+  "Қыр",
+  "Қаз",
+  "Қар",
+  "Жел",
 ];
 
-// 2026-11-24 -> 24 Қар
+const TABS = [
+  { id: "upcoming", label: "Алдағы" },
+  { id: "past", label: "Өткен" },
+];
+
 const formatShortDate = (iso) => {
-  const [, month, day] = iso.split('-');
+  if (!iso) return "";
+  const [, month, day] = iso.split("-");
   return `${day} ${MONTHS[Number(month) - 1]}`;
+};
+
+const isUpcoming = (dateStr) => {
+  if (!dateStr) return false;
+  const d = new Date(dateStr);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  return d >= today;
 };
 
 export default function MyTripsScreen({ navigation }) {
   const insets = useSafeAreaInsets();
-  const [activeTab, setActiveTab] = useState('upcoming');
+  const [activeTab, setActiveTab] = useState("upcoming");
+  const [bookings, setBookings] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState(null);
 
-  const trips = activeTab === 'upcoming' ? UPCOMING_TRIPS : PAST_TRIPS;
+  const loadBookings = useCallback(async () => {
+    setError(null);
+    try {
+      const user = await getUser();
+      if (!user?.email) {
+        setBookings([]);
+        return;
+      }
+      const data = await getBookings(user.email);
+      setBookings(Array.isArray(data) ? data : []);
+    } catch (e) {
+      setError(e.message || "Жүктеу қатесі");
+      setBookings([]);
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, []);
 
-  const openTicket = (trip) => {
-    navigation.navigate('TicketConfirmation', {
-      train: trip.train,
-      date: trip.date,
-      seats: trip.seats,
-      carriage: trip.carriage,
-      ticketId: trip.ticketId,
+  useEffect(() => {
+    loadBookings();
+  }, [loadBookings]);
+
+  const onRefresh = () => {
+    setRefreshing(true);
+    loadBookings();
+  };
+
+  const upcoming = bookings.filter((b) => isUpcoming(b.travel_date));
+  const past = bookings.filter((b) => !isUpcoming(b.travel_date));
+  const trips = activeTab === "upcoming" ? upcoming : past;
+
+  const openTicket = (booking) => {
+    navigation.navigate("TicketConfirmation", {
+      train: {
+        number: booking.train_number,
+        name: booking.train_name || booking.train_number,
+        from_city: booking.from_city,
+        to_city: booking.to_city,
+        departure_time: booking.departure_time,
+        arrival_time: booking.arrival_time,
+        duration_text: booking.duration_text,
+      },
+      date: booking.travel_date,
+      seats: (booking.tickets || []).map((t) => String(t.seat_number)),
+      carriage: String(booking.carriage_number),
+      ticketId: `BK-${booking.booking_id || booking.id}`,
     });
   };
 
-  // Полная карточка ближайшей поездки
-  const renderFullCard = (trip) => (
-    <View key={trip.id} style={styles.tripCard}>
+  const renderFullCard = (booking) => (
+    <View key={booking.booking_id || booking.id} style={styles.tripCard}>
       <View style={styles.tripHeaderRow}>
         <View style={{ flex: 1 }}>
-          <Text style={styles.confirmationText}>БРОНДАУ #{trip.id}</Text>
+          <Text style={styles.confirmationText}>БРОНДАУ #{booking.booking_id || booking.id}</Text>
           <View style={styles.statusBadge}>
             <Ionicons name="checkmark-circle" size={14} color="#006C49" />
-            <Text style={styles.statusBadgeText}>Уақытында</Text>
+            <Text style={styles.statusBadgeText}>
+              {booking.status === "paid" ? "Төленді" : booking.status}
+            </Text>
           </View>
         </View>
-        <View style={{ alignItems: 'flex-end' }}>
-          <Text style={styles.tripDate}>{formatShortDate(trip.date)}</Text>
-          <Text style={styles.classText}>{trip.className} класс</Text>
+        <View style={{ alignItems: "flex-end" }}>
+          <Text style={styles.tripDate}>{formatShortDate(booking.travel_date)}</Text>
+          <Text style={styles.classText}>Вагон {booking.carriage_number}</Text>
         </View>
       </View>
 
       <View style={styles.timelineRow}>
         <View style={styles.stationBlock}>
-          <Text style={styles.timeBig}>{trip.train.departure_time}</Text>
-          <Text style={styles.stationName}>{trip.train.from_city}</Text>
+          <Text style={styles.timeBig}>{booking.departure_time || "--:--"}</Text>
+          <Text style={styles.stationName}>{booking.from_city}</Text>
         </View>
 
         <View style={styles.centerTimeline}>
@@ -72,12 +139,14 @@ export default function MyTripsScreen({ navigation }) {
             <Ionicons name="train" size={20} color={colors.primary} style={{ marginHorizontal: 6 }} />
             <View style={styles.dotFilled} />
           </View>
-          <Text style={styles.durationLabel}>{trip.train.duration_text}</Text>
+          <Text style={styles.durationLabel}>{booking.duration_text || ""}</Text>
         </View>
 
-        <View style={[styles.stationBlock, { alignItems: 'flex-end' }]}>
-          <Text style={styles.timeBig}>{trip.train.arrival_time}</Text>
-          <Text style={[styles.stationName, { textAlign: 'right' }]}>{trip.train.to_city}</Text>
+        <View style={[styles.stationBlock, { alignItems: "flex-end" }]}>
+          <Text style={styles.timeBig}>{booking.arrival_time || "--:--"}</Text>
+          <Text style={[styles.stationName, { textAlign: "right" }]}>
+            {booking.to_city}
+          </Text>
         </View>
       </View>
 
@@ -89,12 +158,17 @@ export default function MyTripsScreen({ navigation }) {
             <Ionicons name="grid-outline" size={20} color={colors.primary} />
           </View>
           <View>
-            <Text style={styles.carriageLabel}>Вагон {trip.carriage}</Text>
-            <Text style={styles.seatLabel}>Орын {trip.seats.join(', ')}</Text>
+            <Text style={styles.carriageLabel}>Вагон {booking.carriage_number}</Text>
+            <Text style={styles.seatLabel}>
+              Орын{" "}
+              {(booking.tickets || [])
+                .map((t) => t.seat_number)
+                .join(", ")}
+            </Text>
           </View>
         </View>
 
-        <TouchableOpacity style={styles.viewTicketBtn} onPress={() => openTicket(trip)}>
+        <TouchableOpacity style={styles.viewTicketBtn} onPress={() => openTicket(booking)}>
           <Ionicons name="qr-code-outline" size={18} color="#FFFFFF" />
           <Text style={styles.viewTicketText}>Билетті көру</Text>
         </TouchableOpacity>
@@ -102,83 +176,62 @@ export default function MyTripsScreen({ navigation }) {
     </View>
   );
 
-  // Компактная карточка
-  const renderCompactCard = (trip) => (
-    <TouchableOpacity
-      key={trip.id}
-      style={styles.compactCard}
-      activeOpacity={0.8}
-      onPress={() => openTicket(trip)}
-    >
-      <View style={styles.compactTopRow}>
-        <Text style={styles.compactId}>БРОНДАУ #{trip.id}</Text>
-        <View style={styles.dateBadge}>
-          <Text style={styles.dateBadgeText}>{formatShortDate(trip.date)}</Text>
-        </View>
-      </View>
-
-      <View style={styles.compactRouteRow}>
-        <View style={styles.compactIconBox}>
-          <Ionicons name="train" size={22} color={colors.primary} />
-        </View>
-        <View style={{ flex: 1 }}>
-          <Text style={styles.compactRoute}>
-            {trip.train.from_city} ➔ {trip.train.to_city}
-          </Text>
-          <Text style={styles.compactSub}>
-            Жөнелу: {trip.train.departure_time} • {trip.train.name}
-          </Text>
-        </View>
-        <Ionicons name="chevron-forward" size={20} color="#94A3B8" />
-      </View>
-    </TouchableOpacity>
-  );
-
   return (
     <SafeAreaView style={styles.container}>
       <StatusBar barStyle="dark-content" backgroundColor={colors.background} />
-      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-        <Header onAvatarPress={() => navigation.navigate('ProfileTab')} />
+      <ScrollView
+        contentContainerStyle={[styles.scrollContent, { paddingBottom: 100 + insets.bottom }]}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[colors.primary]} />
+        }
+      >
+        <Header
+          title="Менің сапарларым"
+          onAvatarPress={() => navigation.navigate("Main", { screen: "ProfileTab" })}
+        />
 
-        <Text style={styles.mainHeading}>Менің сапарларым</Text>
-        <Text style={styles.subHeading}>Белсенді маршруттарыңыз бен сапар тарихын басқарыңыз.</Text>
-
-        {/* Переключатель вкладок */}
-        <View style={styles.tabContainer}>
+        <View style={styles.tabs}>
           {TABS.map((tab) => {
             const active = activeTab === tab.id;
             return (
               <TouchableOpacity
                 key={tab.id}
-                style={[styles.tabButton, active && styles.tabButtonActive]}
+                style={[styles.tab, active && styles.tabActive]}
                 onPress={() => setActiveTab(tab.id)}
               >
-                <Text style={[styles.tabText, active && styles.tabTextActive]}>{tab.label}</Text>
+                <Text style={[styles.tabText, active && styles.tabTextActive]}>
+                  {tab.label}
+                </Text>
               </TouchableOpacity>
             );
           })}
         </View>
 
-        {trips.length === 0 ? (
-          <View style={styles.emptyBox}>
-            <Ionicons name="ticket-outline" size={40} color="#94A3B8" />
-            <Text style={styles.emptyText}>Сапарлар әзірше жоқ</Text>
+        {loading ? (
+          <View style={styles.center}>
+            <ActivityIndicator size="large" color={colors.primary} />
+            <Text style={styles.centerText}>Жүктелуде...</Text>
+          </View>
+        ) : error ? (
+          <View style={styles.center}>
+            <Ionicons name="cloud-offline-outline" size={40} color="#94A3B8" />
+            <Text style={styles.centerText}>{error}</Text>
+            <TouchableOpacity style={styles.retryBtn} onPress={loadBookings}>
+              <Text style={styles.retryText}>Қайталау</Text>
+            </TouchableOpacity>
+          </View>
+        ) : trips.length === 0 ? (
+          <View style={styles.center}>
+            <Ionicons name="ticket-outline" size={48} color="#CBD5E1" />
+            <Text style={styles.centerText}>
+              {activeTab === "upcoming" ? "Алдағы сапарлар жоқ" : "Өткен сапарлар жоқ"}
+            </Text>
           </View>
         ) : (
-          trips.map((trip, index) =>
-            // Ближайшая поездка показывается полной карточкой, остальные компактно
-            activeTab === 'upcoming' && index === 0 ? renderFullCard(trip) : renderCompactCard(trip)
-          )
+          trips.map(renderFullCard)
         )}
       </ScrollView>
-
-      {/* Кнопка новой поездки */}
-      <TouchableOpacity
-        style={[styles.fabButton, { bottom: 68 + insets.bottom + 16 }]}
-        onPress={() => navigation.navigate('SearchTab')}
-      >
-        <Ionicons name="add" size={32} color="#FFFFFF" />
-      </TouchableOpacity>
     </SafeAreaView>
   );
 }
@@ -190,280 +243,186 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     padding: 20,
-    paddingBottom: 170,
   },
-  mainHeading: {
-    fontSize: 32,
-    fontWeight: '700',
-    color: colors.onSurface,
-    marginBottom: 6,
-  },
-  subHeading: {
-    fontSize: 16,
-    lineHeight: 24,
-    color: colors.onSurfaceVariant,
-    marginBottom: 20,
-  },
-
-  // Вкладки
-  tabContainer: {
-    flexDirection: 'row',
-    backgroundColor: '#EEF2FF',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    borderRadius: 16,
-    padding: 4,
-    marginBottom: 20,
-  },
-  tabButton: {
-    flex: 1,
-    paddingVertical: 12,
-    alignItems: 'center',
+  tabs: {
+    flexDirection: "row",
+    backgroundColor: "#F1F5F9",
     borderRadius: 12,
+    padding: 4,
+    marginBottom: 16,
   },
-  tabButtonActive: {
-    backgroundColor: '#D8E4FF',
+  tab: {
+    flex: 1,
+    paddingVertical: 10,
+    alignItems: "center",
+    borderRadius: 10,
+  },
+  tabActive: {
+    backgroundColor: "#FFFFFF",
+    elevation: 2,
+    shadowColor: "#000",
+    shadowOpacity: 0.06,
+    shadowRadius: 4,
   },
   tabText: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: colors.onSurface,
+    fontSize: 14,
+    fontWeight: "600",
+    color: "#64748B",
   },
   tabTextActive: {
-    fontWeight: '700',
     color: colors.primary,
   },
-
-  // Полная карточка
+  center: {
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: 60,
+  },
+  centerText: {
+    marginTop: 12,
+    fontSize: 15,
+    color: "#64748B",
+    textAlign: "center",
+  },
+  retryBtn: {
+    marginTop: 12,
+    backgroundColor: colors.primary,
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+    borderRadius: 10,
+  },
+  retryText: {
+    color: "#FFFFFF",
+    fontWeight: "600",
+  },
   tripCard: {
     backgroundColor: colors.card,
     borderRadius: 20,
-    padding: 18,
-    marginBottom: 16,
+    padding: 16,
+    marginBottom: 14,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
-    elevation: 2,
-    shadowColor: '#000',
-    shadowOpacity: 0.04,
-    shadowRadius: 8,
+    borderColor: "#E2E8F0",
   },
   tripHeaderRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    marginBottom: 14,
+    flexDirection: "row",
+    justifyContent: "space-between",
+    marginBottom: 12,
   },
   confirmationText: {
     fontSize: 12,
-    fontWeight: '500',
-    color: colors.onSurfaceVariant,
+    fontWeight: "700",
+    color: colors.primary,
     letterSpacing: 0.5,
-    marginBottom: 8,
   },
   statusBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    alignSelf: 'flex-start',
+    flexDirection: "row",
+    alignItems: "center",
     gap: 4,
-    backgroundColor: colors.mint,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 12,
+    marginTop: 4,
   },
   statusBadgeText: {
-    color: '#006C49',
     fontSize: 12,
-    fontWeight: '700',
+    color: "#006C49",
+    fontWeight: "600",
   },
   tripDate: {
-    fontSize: 22,
-    fontWeight: '700',
-    color: colors.primary,
+    fontSize: 14,
+    fontWeight: "700",
+    color: colors.onSurface,
   },
   classText: {
-    fontSize: 13,
-    color: colors.onSurfaceVariant,
+    fontSize: 12,
+    color: "#64748B",
     marginTop: 2,
   },
   timelineRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: "row",
+    alignItems: "center",
+    marginBottom: 12,
   },
   stationBlock: {
-    width: 100,
+    flex: 1,
   },
   timeBig: {
-    fontSize: 26,
-    fontWeight: '700',
+    fontSize: 18,
+    fontWeight: "700",
     color: colors.onSurface,
   },
   stationName: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: colors.onSurface,
+    fontSize: 13,
+    color: "#64748B",
+    marginTop: 2,
   },
   centerTimeline: {
-    flex: 1,
-    alignItems: 'center',
+    alignItems: "center",
+    marginHorizontal: 8,
   },
   lineRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
   },
   dotRing: {
-    width: 12,
-    height: 12,
-    borderRadius: 6,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
     borderWidth: 2,
     borderColor: colors.primary,
-    backgroundColor: colors.card,
   },
   dotFilled: {
-    width: 12,
-    height: 12,
-    borderRadius: 6,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
     backgroundColor: colors.primary,
   },
   durationLabel: {
-    fontSize: 12,
-    color: colors.onSurfaceVariant,
+    fontSize: 11,
+    color: "#64748B",
     marginTop: 4,
-    textAlign: 'center',
   },
   dashedDivider: {
     height: 1,
-    borderWidth: 1,
-    borderColor: '#D5DCF0',
-    borderStyle: 'dashed',
-    borderRadius: 1,
-    marginVertical: 16,
+    backgroundColor: "#E2E8F0",
+    marginVertical: 10,
   },
   tripFooter: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    gap: 12,
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
   },
   seatInfo: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: 10,
   },
   seatIconBox: {
-    width: 44,
-    height: 44,
-    borderRadius: 12,
-    backgroundColor: '#E6EEFF',
-    justifyContent: 'center',
-    alignItems: 'center',
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: "#EFF6FF",
+    justifyContent: "center",
+    alignItems: "center",
   },
   carriageLabel: {
-    fontSize: 12,
-    color: colors.onSurfaceVariant,
-  },
-  seatLabel: {
-    fontSize: 15,
-    fontWeight: '700',
+    fontSize: 13,
+    fontWeight: "600",
     color: colors.onSurface,
   },
+  seatLabel: {
+    fontSize: 12,
+    color: "#64748B",
+    marginTop: 2,
+  },
   viewTicketBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
     backgroundColor: colors.primary,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
     borderRadius: 12,
   },
   viewTicketText: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-    fontSize: 14,
-  },
-
-  // Компактная карточка
-  compactCard: {
-    backgroundColor: colors.card,
-    borderRadius: 16,
-    padding: 16,
-    marginBottom: 12,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-  },
-  compactTopRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 12,
-  },
-  compactId: {
-    fontSize: 12,
-    fontWeight: '500',
-    color: colors.onSurfaceVariant,
-    letterSpacing: 0.5,
-  },
-  dateBadge: {
-    backgroundColor: '#E6EEFF',
-    paddingHorizontal: 12,
-    paddingVertical: 4,
-    borderRadius: 12,
-  },
-  dateBadgeText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: colors.onSurfaceVariant,
-  },
-  compactRouteRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  compactIconBox: {
-    width: 48,
-    height: 48,
-    borderRadius: 12,
-    backgroundColor: '#E6EEFF',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  compactRoute: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: colors.onSurface,
-  },
-  compactSub: {
+    color: "#FFFFFF",
     fontSize: 13,
-    color: colors.onSurfaceVariant,
-    marginTop: 2,
-  },
-
-  // Пустое состояние
-  emptyBox: {
-    alignItems: 'center',
-    paddingVertical: 50,
-    gap: 10,
-  },
-  emptyText: {
-    fontSize: 15,
-    color: colors.onSurfaceVariant,
-  },
-
-  // Кнопка новой поездки
-  fabButton: {
-    position: 'absolute',
-    right: 20,
-    width: 60,
-    height: 60,
-    borderRadius: 18,
-    backgroundColor: colors.primary,
-    justifyContent: 'center',
-    alignItems: 'center',
-    elevation: 6,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.2,
-    shadowRadius: 8,
+    fontWeight: "600",
   },
 });
