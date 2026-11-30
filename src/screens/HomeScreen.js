@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import {
   StyleSheet,
   Text,
@@ -8,23 +8,38 @@ import {
   ScrollView,
   SafeAreaView,
   StatusBar,
+  Modal,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import Header from "../components/Header";
+import { getAvailableDates } from "../services/api";
 
 const pad = (n) => String(n).padStart(2, "0");
 
-// Сегодняшняя дата в формате ГГГГ-ММ-ДД (его ждёт SearchResultsScreen)
 const getTodayIso = () => {
   const d = new Date();
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 };
 
-// ГГГГ-ММ-ДД -> ДД.ММ.ГГГГ для отображения
 const toDisplayDate = (iso) => {
+  if (!iso) return "";
   const [y, m, d] = iso.split("-");
   return `${d}.${m}.${y}`;
 };
+
+const WEEKDAYS = ["Жс", "Дс", "Сс", "Ср", "Бс", "Жм", "Сб"];
+const MONTHS = [
+  "Қаңтар", "Ақпан", "Наурыз", "Сәуір", "Мамыр", "Маусым",
+  "Шілде", "Тамыз", "Қыркүйек", "Қазан", "Қараша", "Желтоқсан",
+];
+
+function getDaysInMonth(year, month) {
+  return new Date(year, month + 1, 0).getDate();
+}
+
+function getFirstWeekday(year, month) {
+  return new Date(year, month, 1).getDay();
+}
 
 const POPULAR_ROUTES = [
   {
@@ -64,9 +79,33 @@ const INITIAL_RECENT = [
 export default function HomeScreen({ navigation }) {
   const [fromCity, setFromCity] = useState("");
   const [toCity, setToCity] = useState("");
-  const [departDate] = useState(getTodayIso());
+  const [departDate, setDepartDate] = useState(getTodayIso());
   const [travelers] = useState("1 Ересек");
   const [recent, setRecent] = useState(INITIAL_RECENT);
+  const [calendarVisible, setCalendarVisible] = useState(false);
+  const [availableDates, setAvailableDates] = useState({});
+
+  const today = new Date();
+  const [viewYear, setViewYear] = useState(today.getFullYear());
+  const [viewMonth, setViewMonth] = useState(today.getMonth());
+
+  useEffect(() => {
+    if (!fromCity.trim() || !toCity.trim()) {
+      setAvailableDates({});
+      return;
+    }
+    let cancelled = false;
+    getAvailableDates(fromCity.trim(), toCity.trim())
+      .then((data) => {
+        if (!cancelled) setAvailableDates(data || {});
+      })
+      .catch(() => {
+        if (!cancelled) setAvailableDates({});
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [fromCity, toCity]);
 
   const goToResults = (from, to) => {
     navigation.navigate("SearchResults", {
@@ -79,6 +118,43 @@ export default function HomeScreen({ navigation }) {
   const fillRoute = (from, to) => {
     setFromCity(from);
     setToCity(to);
+  };
+
+  const openCalendar = () => setCalendarVisible(true);
+
+  const selectDate = (day) => {
+    const iso = `${viewYear}-${pad(viewMonth + 1)}-${pad(day)}`;
+    setDepartDate(iso);
+    setCalendarVisible(false);
+  };
+
+  const changeMonth = (delta) => {
+    let m = viewMonth + delta;
+    let y = viewYear;
+    if (m < 0) {
+      m = 11;
+      y -= 1;
+    } else if (m > 11) {
+      m = 0;
+      y += 1;
+    }
+    setViewMonth(m);
+    setViewYear(y);
+  };
+
+  const daysInMonth = getDaysInMonth(viewYear, viewMonth);
+  const firstWeekday = getFirstWeekday(viewYear, viewMonth);
+  const selected = departDate ? departDate.split("-") : [];
+  const selectedDay = selected.length === 3 && Number(selected[0]) === viewYear && Number(selected[1]) - 1 === viewMonth
+    ? Number(selected[2])
+    : null;
+
+  const isPast = (day) => {
+    const d = new Date(viewYear, viewMonth, day);
+    d.setHours(0, 0, 0, 0);
+    const t = new Date();
+    t.setHours(0, 0, 0, 0);
+    return d < t;
   };
 
   return (
@@ -142,12 +218,12 @@ export default function HomeScreen({ navigation }) {
           <View style={styles.rowFields}>
             <View style={[styles.inputGroup, { flex: 1, marginRight: 6 }]}>
               <Text style={styles.fieldLabel}>Кету күні</Text>
-              <View style={styles.pickerBox}>
+              <TouchableOpacity style={styles.pickerBox} onPress={openCalendar}>
                 <Text style={styles.pickerText}>
                   {toDisplayDate(departDate)}
                 </Text>
                 <Ionicons name="calendar-outline" size={20} color="#003d9b" />
-              </View>
+              </TouchableOpacity>
             </View>
 
             <View style={[styles.inputGroup, { flex: 1, marginLeft: 6 }]}>
@@ -257,6 +333,82 @@ export default function HomeScreen({ navigation }) {
           </View>
         </View>
       </ScrollView>
+
+      {/* Модальный календарь */}
+      <Modal
+        visible={calendarVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setCalendarVisible(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.calendarCard}>
+            <View style={styles.calendarHeader}>
+              <TouchableOpacity onPress={() => changeMonth(-1)}>
+                <Ionicons name="chevron-back" size={24} color="#003d9b" />
+              </TouchableOpacity>
+              <Text style={styles.calendarTitle}>
+                {MONTHS[viewMonth]} {viewYear}
+              </Text>
+              <TouchableOpacity onPress={() => changeMonth(1)}>
+                <Ionicons name="chevron-forward" size={24} color="#003d9b" />
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.weekdaysRow}>
+              {WEEKDAYS.map((d) => (
+                <Text key={d} style={styles.weekday}>
+                  {d}
+                </Text>
+              ))}
+            </View>
+
+            <View style={styles.daysGrid}>
+              {Array.from({ length: firstWeekday }).map((_, i) => (
+                <View key={`empty-${i}`} style={styles.dayCell} />
+              ))}
+              {Array.from({ length: daysInMonth }).map((_, i) => {
+                const day = i + 1;
+                const iso = `${viewYear}-${pad(viewMonth + 1)}-${pad(day)}`;
+                const past = isPast(day);
+                const selected = day === selectedDay;
+                const hasTrains = !!availableDates[iso];
+                return (
+                  <TouchableOpacity
+                    key={day}
+                    style={[
+                      styles.dayCell,
+                      selected && styles.daySelected,
+                      past && styles.dayPast,
+                      hasTrains && !selected && styles.dayAvailable,
+                    ]}
+                    disabled={past}
+                    onPress={() => selectDate(day)}
+                  >
+                    <Text
+                      style={[
+                        styles.dayText,
+                        selected && styles.dayTextSelected,
+                        past && styles.dayTextPast,
+                        hasTrains && !selected && styles.dayTextAvailable,
+                      ]}
+                    >
+                      {day}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            <TouchableOpacity
+              style={styles.closeBtn}
+              onPress={() => setCalendarVisible(false)}
+            >
+              <Text style={styles.closeBtnText}>Жабу</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -287,12 +439,12 @@ const styles = StyleSheet.create({
     backgroundColor: "#FFFFFF",
     borderRadius: 20,
     padding: 16,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.06,
-    shadowRadius: 12,
+    marginBottom: 20,
     elevation: 3,
-    marginBottom: 24,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.06,
+    shadowRadius: 8,
   },
   routeInputContainer: {
     flexDirection: "row",
@@ -300,14 +452,13 @@ const styles = StyleSheet.create({
   },
   routeLineColumn: {
     alignItems: "center",
-    justifyContent: "space-around",
-    marginRight: 10,
-    paddingVertical: 12,
+    marginRight: 12,
+    paddingTop: 8,
   },
   startDot: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
     backgroundColor: "#003d9b",
     justifyContent: "center",
     alignItems: "center",
@@ -315,110 +466,108 @@ const styles = StyleSheet.create({
   verticalLine: {
     width: 2,
     flex: 1,
-    backgroundColor: "#003d9b",
+    backgroundColor: "#CBD5E1",
     marginVertical: 4,
   },
   endDot: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    backgroundColor: "#FFFFFF",
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    borderWidth: 2,
+    borderColor: "#003d9b",
     justifyContent: "center",
     alignItems: "center",
-    borderWidth: 1.5,
-    borderColor: "#003d9b",
   },
   inputsColumn: {
     flex: 1,
-    gap: 10,
-  },
-  fieldLabel: {
-    fontSize: 12,
-    fontWeight: "600",
-    color: "#4f515e",
-    marginBottom: 4,
-  },
-  fieldInput: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: "#1E293B",
-    padding: 0,
   },
   inputGroup: {
     marginBottom: 10,
   },
+  fieldLabel: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: "#64748B",
+    marginBottom: 4,
+  },
   inputContainer: {
-    backgroundColor: "#f1f3ff",
-    borderWidth: 1,
-    borderColor: "#c3c6d6",
+    backgroundColor: "#F8FAFC",
     borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+  },
+  fieldInput: {
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    fontSize: 15,
+    color: "#0F172A",
   },
   rowFields: {
     flexDirection: "row",
-    marginBottom: 16,
+    marginBottom: 12,
   },
   pickerBox: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    backgroundColor: "#f1f3ff",
-    borderWidth: 1,
-    borderColor: "#c3c6d6",
+    backgroundColor: "#F8FAFC",
     borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    paddingHorizontal: 14,
+    paddingVertical: 12,
   },
   pickerText: {
-    fontSize: 13,
-    fontWeight: "600",
-    color: "#1E293B",
+    fontSize: 15,
+    color: "#0F172A",
+    fontWeight: "500",
   },
   findButton: {
-    backgroundColor: "#003d9b",
-    borderRadius: 12,
-    paddingVertical: 15,
-    alignItems: "center",
     flexDirection: "row",
     justifyContent: "center",
+    alignItems: "center",
+    backgroundColor: "#003d9b",
+    borderRadius: 14,
+    paddingVertical: 14,
   },
   findButtonText: {
     color: "#FFFFFF",
-    fontSize: 15,
-    fontWeight: "bold",
+    fontSize: 16,
+    fontWeight: "700",
   },
   sectionHeader: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    marginBottom: 12,
+    marginBottom: 10,
   },
   sectionTitle: {
     fontSize: 18,
-    fontWeight: "bold",
+    fontWeight: "700",
     color: "#0F2C59",
   },
   clearLink: {
     fontSize: 13,
-    color: "#1048a1",
+    color: "#003d9b",
     fontWeight: "600",
   },
   recentItem: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#F1F3FF",
-    borderWidth: 1,
-    borderColor: "#E2E8F0",
-    borderRadius: 16,
+    backgroundColor: "#FFFFFF",
+    borderRadius: 14,
     padding: 12,
-    marginBottom: 10,
+    marginBottom: 8,
+    elevation: 1,
+    shadowColor: "#000",
+    shadowOpacity: 0.04,
+    shadowRadius: 4,
   },
   recentIconBox: {
     width: 36,
     height: 36,
     borderRadius: 10,
-    backgroundColor: "#a9c3f0",
+    backgroundColor: "#EFF6FF",
     justifyContent: "center",
     alignItems: "center",
     marginRight: 12,
@@ -427,68 +576,143 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   recentRoute: {
-    fontSize: 14,
-    fontWeight: "bold",
-    color: "#1E293B",
+    fontSize: 15,
+    fontWeight: "600",
+    color: "#0F172A",
   },
   recentSub: {
     fontSize: 12,
     color: "#64748B",
+    marginTop: 2,
   },
   popularScroll: {
-    flexDirection: "row",
-    marginBottom: 20,
+    marginBottom: 16,
   },
   popularCard: {
     width: 160,
     marginRight: 12,
   },
   cardImgPlaceholder: {
-    height: 110,
+    height: 100,
     borderRadius: 16,
-    justifyContent: "center",
-    alignItems: "center",
+    justifyContent: "flex-end",
     overflow: "hidden",
-    marginBottom: 6,
   },
   cardOverlay: {
-    position: "absolute",
-    bottom: 8,
-    left: 8,
+    padding: 10,
   },
   fromTag: {
-    fontSize: 9,
-    fontWeight: "bold",
-    color: "#FFFFFF",
-    opacity: 0.8,
+    fontSize: 10,
+    color: "rgba(255,255,255,0.8)",
+    fontWeight: "600",
   },
   cardCity: {
-    fontSize: 15,
-    fontWeight: "bold",
+    fontSize: 16,
+    fontWeight: "700",
     color: "#FFFFFF",
   },
   cardPrice: {
+    marginTop: 6,
     fontSize: 13,
-    fontWeight: "bold",
-    color: "#60a38c",
+    color: "#64748B",
+    fontWeight: "600",
   },
   statusBanner: {
     flexDirection: "row",
-    backgroundColor: "#e1f9f2",
-    borderWidth: 1,
-    borderColor: "#A7F3D0",
-    borderRadius: 16,
-    padding: 12,
     alignItems: "center",
+    backgroundColor: "#ECFDF5",
+    borderRadius: 14,
+    padding: 14,
+    marginTop: 8,
   },
   bannerTitle: {
-    fontSize: 12,
-    fontWeight: "bold",
+    fontSize: 14,
+    fontWeight: "700",
     color: "#065F46",
-    marginBottom: 2,
   },
   bannerSub: {
-    fontSize: 11,
+    fontSize: 12,
     color: "#047857",
+    marginTop: 2,
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.45)",
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  calendarCard: {
+    width: "88%",
+    backgroundColor: "#FFFFFF",
+    borderRadius: 20,
+    padding: 18,
+    elevation: 8,
+  },
+  calendarHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: 16,
+  },
+  calendarTitle: {
+    fontSize: 17,
+    fontWeight: "700",
+    color: "#0F2C59",
+  },
+  weekdaysRow: {
+    flexDirection: "row",
+    marginBottom: 8,
+  },
+  weekday: {
+    flex: 1,
+    textAlign: "center",
+    fontSize: 12,
+    fontWeight: "600",
+    color: "#64748B",
+  },
+  daysGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+  },
+  dayCell: {
+    width: "14.28%",
+    aspectRatio: 1,
+    justifyContent: "center",
+    alignItems: "center",
+    borderRadius: 20,
+  },
+  daySelected: {
+    backgroundColor: "#003d9b",
+  },
+  dayAvailable: {
+    backgroundColor: "#DBEAFE",
+  },
+  dayPast: {
+    opacity: 0.35,
+  },
+  dayText: {
+    fontSize: 15,
+    fontWeight: "600",
+    color: "#0F172A",
+  },
+  dayTextSelected: {
+    color: "#FFFFFF",
+  },
+  dayTextAvailable: {
+    color: "#003d9b",
+    fontWeight: "700",
+  },
+  dayTextPast: {
+    color: "#94A3B8",
+  },
+  closeBtn: {
+    marginTop: 16,
+    alignItems: "center",
+    paddingVertical: 10,
+  },
+  closeBtnText: {
+    fontSize: 15,
+    fontWeight: "600",
+    color: "#003d9b",
   },
 });
