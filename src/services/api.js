@@ -82,6 +82,14 @@ export function getBookings(userEmail) {
   return request(TRAINS_API_URL, `/api/bookings?${query}`);
 }
 
+// Cancel / refund a booking
+export function cancelBooking(bookingId, userEmail) {
+  return request(TRAINS_API_URL, `/api/bookings/${bookingId}/cancel`, {
+    method: 'POST',
+    body: JSON.stringify({ user_email: userEmail }),
+  });
+}
+
 // ---------- Django: login and registration ----------
 
 export function loginUser(email, password) {

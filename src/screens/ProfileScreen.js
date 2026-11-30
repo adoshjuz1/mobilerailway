@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   StyleSheet,
   Text,
@@ -12,6 +12,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import Header from '../components/Header';
 import { colors, fonts } from '../theme';
+import { getUser, clearUser } from '../services/auth';
 
 // Данные профиля пока заглушки, позже будут приходить из базы данных
 const USER = {
@@ -27,12 +28,20 @@ const TRAVELERS = [
 
 export default function ProfileScreen({ navigation }) {
   const [tripAlerts, setTripAlerts] = useState(true);
+  const [user, setUser] = useState(null);
 
-  // Выход: сбрасываем весь стек навигации, чтобы с экрана входа нельзя было вернуться назад
-  const handleLogout = () => {
+  useEffect(() => {
+    getUser().then(setUser);
+  }, []);
+
+  const handleLogout = async () => {
+    await clearUser();
     const rootNavigation = navigation.getParent() || navigation;
     rootNavigation.reset({ index: 0, routes: [{ name: 'Login', params: { initialTab: 'login' } }] });
   };
+
+  const displayName = user?.full_name || "Қонақ";
+  const displayEmail = user?.email || "Кіру қажет";
 
   return (
     <SafeAreaView style={styles.container}>
@@ -50,11 +59,11 @@ export default function ProfileScreen({ navigation }) {
               <Ionicons name="pencil" size={14} color="#FFFFFF" />
             </TouchableOpacity>
           </View>
-          <Text style={styles.userName}>{USER.name}</Text>
-          <Text style={styles.userEmail}>{USER.email}</Text>
+          <Text style={styles.userName}>{displayName}</Text>
+          <Text style={styles.userEmail}>{displayEmail}</Text>
           <View style={styles.levelBadge}>
             <Ionicons name="star" size={14} color="#5C2A12" />
-            <Text style={styles.levelBadgeText}>{USER.level}</Text>
+            <Text style={styles.levelBadgeText}>Мүше</Text>
           </View>
         </View>
 

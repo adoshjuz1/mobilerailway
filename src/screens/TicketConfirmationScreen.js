@@ -13,6 +13,8 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 import Header from "../components/Header";
 import { colors, fonts } from "../theme";
+import { cancelBooking } from "../services/api";
+import { getUser } from "../services/auth";
 
 const MONTHS = [
   "Қаң",
@@ -66,6 +68,43 @@ export default function TicketConfirmationScreen({ route, navigation }) {
 
   const handleWallet = () => {
     Alert.alert("Әмиян", "Скоро братишка, скоро");
+  };
+
+  const handleRefund = async () => {
+    const user = await getUser();
+    if (!user?.email) {
+      Alert.alert("Қате", "Алдымен кіріңіз");
+      return;
+    }
+    // Извлекаем числовой id из ticketId вида BK-123 или из booking
+    const rawId = route.params?.booking?.booking_id || route.params?.booking?.id ||
+      (savedTicketId && savedTicketId.startsWith("BK-") ? savedTicketId.replace("BK-", "") : null);
+    const bookingId = Number(rawId);
+    if (!bookingId) {
+      Alert.alert("Қате", "Бұл билетті қайтару мүмкін емес");
+      return;
+    }
+
+    Alert.alert(
+      "Билетті қайтару",
+      "Билетті қайтарғыңыз келе ме? Ақша қайтарылады.",
+      [
+        { text: "Жоқ", style: "cancel" },
+        {
+          text: "Иә, қайтару",
+          style: "destructive",
+          onPress: async () => {
+            try {
+              const res = await cancelBooking(bookingId, user.email);
+              Alert.alert("Сәтті", res.message || "Билет қайтарылды");
+              navigation.navigate("Main");
+            } catch (e) {
+              Alert.alert("Қате", e.message || "Қайтару мүмкін болмады");
+            }
+          },
+        },
+      ]
+    );
   };
 
   return (
@@ -178,6 +217,13 @@ export default function TicketConfirmationScreen({ route, navigation }) {
               <Ionicons name="share-social" size={22} color={colors.primary} />
             </View>
             <Text style={styles.actionText}>Билетпен бөлісу</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity style={styles.actionBtn} onPress={handleRefund}>
+            <View style={[styles.actionIcon, { backgroundColor: "#FEE2E2" }]}>
+              <Ionicons name="return-down-back" size={22} color="#DC2626" />
+            </View>
+            <Text style={[styles.actionText, { color: "#DC2626" }]}>Билетті қайтару</Text>
           </TouchableOpacity>
         </View>
         {/* поездинфоресторанинфоподдержка */}
