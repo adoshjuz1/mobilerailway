@@ -15,6 +15,8 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { colors } from '../theme';
+import { loginUser, registerUser } from "../services/api";
+import { saveUser } from "../services/auth";
 
 // Преимущества приложения под формой входа
 const FEATURES = [
@@ -59,17 +61,33 @@ export default function LoginScreen({ route, navigation }) {
   const isLogin = activeTab === 'login';
 
   // Проверка полей перед входом или регистрацией
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
     if (!isLogin) {
       if (!name.trim() || !email.trim() || !password.trim()) {
-        Alert.alert('Қате', 'Барлық өрістерді толтырыңыз!');
+        Alert.alert("Қате", "Барлық өрістерді толтырыңыз!");
         return;
       }
     } else if (!email.trim() || !password.trim()) {
-      Alert.alert('Қате', 'Электронды пошта мен құпия сөзді жазыңыз!');
+      Alert.alert("Қате", "Электронды пошта мен құпия сөзді жазыңыз!");
       return;
     }
-    navigation.replace('Main');
+
+    try {
+      if (isLogin) {
+        const data = await loginUser(email.trim(), password);
+        await saveUser({ email: email.trim(), full_name: data.full_name || name || email });
+      } else {
+        const data = await registerUser({
+          fullName: name.trim(),
+          email: email.trim(),
+          password,
+        });
+        await saveUser({ email: email.trim(), full_name: name.trim() });
+      }
+      navigation.replace("Main");
+    } catch (e) {
+      Alert.alert("Қате", e.message || "Кіру мүмкін болмады");
+    }
   };
 
   // Запрос на восстановление пароля
