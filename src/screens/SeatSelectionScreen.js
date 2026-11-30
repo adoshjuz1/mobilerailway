@@ -504,8 +504,8 @@ const styles = StyleSheet.create({
     height: 48,
   },
   seatOccupied: {
-    backgroundColor: '#E6EBFB',
-    borderColor: '#E6EBFB',
+    backgroundColor: "#D1D5DB",
+    borderColor: "#D1D5DB",
   },
   seatSelected: {
     backgroundColor: colors.primary,
@@ -517,7 +517,7 @@ const styles = StyleSheet.create({
     color: colors.onSurface,
   },
   seatTextOccupied: {
-    color: '#9AA3B8',
+    color: "#6B7280",
   },
   seatTextSelected: {
     color: '#FFFFFF',
