@@ -15,6 +15,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Header from "../components/Header";
 import { colors, fonts } from "../theme";
 import { createBooking } from "../services/api";
+import { getUser } from "../services/auth";
 
 const BOOKING_FEE = 0;
 const GUARANTEE_RATE = 0.08;
@@ -66,7 +67,8 @@ export default function BookingSummaryScreen({ route, navigation }) {
 
     // Контакт берём у первого пассажира (основного)
     const main = passengers[0];
-    const contactEmail = main.email || "user@example.kz"; // можно позже добавить поле email
+    const user = await getUser();
+    const contactEmail = main.email || user?.email || "user@example.kz";
     const contactPhone = main.phone || "+77001234567";
 
     const bookingData = {
@@ -75,6 +77,7 @@ export default function BookingSummaryScreen({ route, navigation }) {
       carriage_number: Number(carriage),
       contact_email: contactEmail,
       contact_phone: contactPhone,
+      user_email: user?.email || contactEmail,
       refund_guarantee: refundGuarantee,
       fast_refund: fastRefund,
       passengers: passengers.map((p) => ({
